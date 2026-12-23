@@ -32,4 +32,4 @@ Das nimmt die Download-Sperre weg (die App ist nicht bei Apple notarisiert), ins
 | `ui/` | Oberfläche, identisch mit dem Browser-Prototyp |
 | `tests/` | Vergleich der C++-Engine mit der JS-Fassung, Host-Verhalten |
 
-Selbst bauen: `cmake -B build -G Xcode && cmake --build build --config Release`
+Selbst bauen: Repository klonen und `Build KN0CK0UT.command` doppelklicken. Der Builder holt Updates, baut, installiert und startet die App.
