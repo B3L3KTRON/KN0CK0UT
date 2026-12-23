@@ -1,0 +1,55 @@
+name: macOS Build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: juce-8.0.9-${{ hashFiles('CMakeLists.txt') }}
+      - name: Konfigurieren (Universal Binary)
+        run: cmake -B build -G Xcode -DKO_TESTS=ON -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY="-"
+      - name: AU, VST3 und App bauen
+        run: cmake --build build --config Release --target KN0CK0UT_All --parallel -- -quiet
+      - name: Engine-Tests
+        run: |
+          cmake --build build --config Release --target KnockoutTest --parallel -- -quiet
+          "$(find build/KnockoutTest_artefacts -name KnockoutTest -type f | head -1)"
+      - name: Signieren und AU prüfen
+        run: |
+          A=build/KN0CK0UT_artefacts/Release
+          for f in "$A/AU/KN0CK0UT.component" "$A/VST3/KN0CK0UT.vst3" "$A/Standalone/KN0CK0UT.app"; do codesign --force --deep -s - "$f"; codesign --verify --deep "$f"; done
+          lipo -info "$A/Standalone/KN0CK0UT.app/Contents/MacOS/KN0CK0UT"
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          rm -rf ~/Library/Audio/Plug-Ins/Components/KN0CK0UT.component
+          ditto "$A/AU/KN0CK0UT.component" ~/Library/Audio/Plug-Ins/Components/KN0CK0UT.component
+          killall -9 AudioComponentRegistrar || true
+          auval -v aumu Kn0k B3LK
+      - name: App starten und Fenster fotografieren
+        continue-on-error: true
+        run: |
+          mkdir -p shot && open build/KN0CK0UT_artefacts/Release/Standalone/KN0CK0UT.app && sleep 25
+          pgrep -x KN0CK0UT && screencapture -x shot/app.png
+          killall KN0CK0UT || true
+      - uses: actions/upload-artifact@v4
+        with: { name: Bildschirmfoto, path: shot, if-no-files-found: ignore, retention-days: 5 }
+      - name: Paket schnüren
+        run: |
+          A=build/KN0CK0UT_artefacts/Release; mkdir -p dist/KN0CK0UT
+          ditto "$A/Standalone/KN0CK0UT.app" dist/KN0CK0UT/KN0CK0UT.app
+          ditto "$A/AU/KN0CK0UT.component" dist/KN0CK0UT/KN0CK0UT.component
+          ditto "$A/VST3/KN0CK0UT.vst3" dist/KN0CK0UT/KN0CK0UT.vst3
+          ditto -c -k --keepParent dist/KN0CK0UT dist/KN0CK0UT-macOS.zip
+      - name: Release aktualisieren
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release delete app --yes --cleanup-tag || true
+          gh release create app dist/KN0CK0UT-macOS.zip --target "$GITHUB_SHA" --title "KN0CK0UT – aktueller Build" --notes "App, Audio Unit und VST3 als Universal Binary. Installation: siehe README."

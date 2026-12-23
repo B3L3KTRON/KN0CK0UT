@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<title>KN0CK0UT Drum-Machine</title>
+<meta name="claude:search" content="KN0CK0UT ist eine spielbare Drum-Machine im Browser mit Step-Sequencer, 3D-Klangkarte, Kick-Synth, Beat-Generator per Text, Loop-Umbau, Beatbox-Eingabe und Song-Bau. Man klickt Beats, formt Klänge und exportiert WAV, Stems und MIDI. Helles Gehäuse mit schwarzem Display, in dem die Klänge in einem 3D-Boxring liegen, rote gegen blaue Ecke. Auch: Groovebox, Beat Maker, Drum Sequencer.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light;--bg:#d9d8d2;--ink:#1b1b1a;--pan:#cdccc5;--key:#f4f3ed;--dk:#343432;--dk2:#292927;--mut:#55544f;--red:#e0360f;--scr:#111110;--claude-color:#1b1b1a;--claude-background:#f4f3ed}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 Archivo,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+button,select{background:var(--key);border:0;border-radius:5px;min-height:40px;padding:0 13px;cursor:pointer;font-weight:500;box-shadow:0 2px 0 #9f9e97,0 3px 3px #0003}
+button:active{transform:translateY(2px);box-shadow:0 0 0 #9f9e97}
+button[aria-pressed=true]{background:var(--ink);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #1f6bff;outline-offset:2px}
+.wrap{max-width:1360px;margin:auto;padding:0 16px}
+.pan{background:var(--pan);border-radius:10px;padding:12px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.go{background:var(--red);color:#fff;font-weight:700;box-shadow:0 2px 0 #8f2006,0 3px 3px #0003}
+small,.mut{color:var(--mut);font-size:13px}
+h2{font-size:16px;margin:0;font-weight:700}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+header{padding:16px 0 14px}
+h1{margin:0 18px 0 0;line-height:0}h1 svg{height:clamp(38px,4.6vw,56px);width:auto;max-width:100%;display:block;overflow:visible}
+#lg,#lu{transition:transform .16s cubic-bezier(.2,1.6,.4,1)}#lg.p{transform:translateX(13px);transition-duration:.03s}#lu.p{transform:translateX(9px) rotate(4deg);transition-duration:.04s}
+#play{min-width:104px;min-height:48px;font-weight:700;background:var(--red);color:#fff;font-size:16px;box-shadow:0 2px 0 #8f2006,0 3px 3px #0003}
+#play.on{background:var(--ink);box-shadow:0 2px 0 #000}
+#rec::before{content:"";display:inline-block;width:11px;height:11px;border-radius:9px;background:var(--red);margin-right:8px}
+.num{display:flex;align-items:center;gap:6px;background:var(--pan);border-radius:5px;padding:0 10px;min-height:44px}
+.num input{width:62px;background:none;border:0;font-size:19px;font-weight:700;text-align:right}
+header .sp{flex:1}
+input[type=number]{appearance:textfield;-moz-appearance:textfield}input::-webkit-inner-spin-button{-webkit-appearance:none}
+#make{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 8px}
+#make input[type=text]{flex:1 1 260px;min-height:46px;border:0;border-radius:5px;background:#fff;color:var(--ink);padding:0 14px;font-size:16px}
+#make button{min-height:46px}
+#msg{min-height:22px;margin:0 0 8px;font-weight:500}
+</style>
+<div class="wrap">
+<header class="row">
+<h1><svg viewBox="0 -8 820 112" role="img" aria-label="KN0CK0UT"><path transform="translate(0)" d="M0 0h28v35L55 0h34L54 47l37 53H57L28 60v40H0z" fill="#1b1b1a" fill-rule="evenodd"/><path transform="translate(97)" d="M0 0h30l28 46V0h28v100H56L28 54v46H0z" fill="#1b1b1a" fill-rule="evenodd"/><path transform="translate(190)" d="M26 0h28q26 0 26 26v48q0 26-26 26H26Q0 100 0 74V26Q0 0 26 0zM40 27q-12 0-12 12v22q0 12 12 12t12-12V39q0-12-12-12z" fill="#1b1b1a" fill-rule="evenodd"/><path transform="translate(190)" d="M26 60L54 29v11L26 71z" fill="#1b1b1a"/><path transform="translate(277)" d="M26 0h52v28H34q-6 0-6 6v32q0 6 6 6h44v28H26Q0 100 0 74V26Q0 0 26 0z" fill="#1b1b1a" fill-rule="evenodd"/><path transform="translate(362)" d="M0 0h28v35L55 0h34L54 47l37 53H57L28 60v40H0z" fill="#1b1b1a" fill-rule="evenodd"/><g transform="translate(460)"><g id="lg"><path d="M0 24q0-6 6-6h20v66H6q-6 0-6-6z" fill="#1b1b1a"/><path d="M9 18h7v66H9z" fill="#d9d8d2"/><path d="M31 20Q36-4 72-4h16q38 0 38 46 0 58-44 58H45q-14 0-14-14z" fill="#e0360f"/><path d="M31 27C48 19 66 18 80 21q18 4 15 20-3 15-21 13-15-2-22 5-7 8-21 9" fill="#e0360f" stroke="#d9d8d2" stroke-width="5" stroke-linejoin="round"/></g></g><g transform="translate(600)"><g id="lu"><path transform="translate(0,-3) rotate(9 40 100)" d="M0 0h28v66q0 7 7 7h10q7 0 7-7V0h28v74q0 26-26 26H26Q0 100 0 74z" fill="#1b1b1a"/><path transform="translate(94,-1) rotate(19 28 100)" d="M0 0h84v28H56v72H28V28H0z" fill="#1b1b1a"/></g></g></svg></h1>
+<button id="play" title="Leertaste">Start</button>
+<button id="rec" aria-pressed="false" title="Pads live einspielen">Aufnahme</button>
+<label class="num">BPM <input id="bpm" type="number" min="40" max="220" step="1"></label>
+<label class="num">Swing <input id="swing" type="number" min="0" max="70" step="1"></label>
+<span class="sp"></span>
+<button id="undo" title="Cmd/Strg+Z">Rückgängig</button><button id="redo" title="Cmd/Strg+Umschalt+Z">Vor</button>
+<claude-people></claude-people><claude-share></claude-share>
+</header>
+<style>
+#ms{background:var(--scr);border-radius:10px;padding:0 0 10px;color:#f4f3ed}
+#map{width:100%;height:clamp(270px,36vh,370px);display:block;border-radius:10px;touch-action:pan-y;cursor:grab}
+#ms .b{padding:0 12px;justify-content:space-between}
+#tf{display:flex;flex-wrap:wrap;gap:4px}#tf button{min-height:36px;padding:0 9px;font-size:13px;background:#292927;color:#f4f3ed;box-shadow:none}#tf button::before{content:"";display:inline-block;width:9px;height:9px;border-radius:9px;background:var(--c,transparent);margin-right:6px}#tf button[data-t=""]::before{display:none}
+#tf button[aria-pressed=true]{background:#f4f3ed;color:#1b1b1a}
+#ms .act button{min-height:36px;font-size:14px;color:var(--ink);box-shadow:none}#ms .act button[aria-pressed=true]{background:var(--red);color:#fff}
+#mi{color:#b5b4ad;display:block;padding:0 12px 8px}
+</style>
+<section id="ms" aria-label="Klangkarte"><canvas id="map"></canvas><small id="mi">Punkt anklicken: hören und aufs Pad legen</small>
+<div class="row b"><div id="tf"></div><div class="row act"><button id="sim">Ähnlicher Klang</button><button id="rnd">Zufälliger Klang</button><button id="lay" aria-pressed="false">Als zweite Ebene</button><button id="own">Eigene Samples</button></div></div></section>
+<form id="make">
+<input type="text" id="prompt" aria-label="Beat beschreiben" placeholder="Beat beschreiben, z. B. dunkler Techno 134 BPM ohne Clap" value="90er House, warm">
+<button class="go" id="gen">Beat erzeugen</button>
+<button type="button" id="loopb">Loop umbauen</button>
+<button type="button" id="box">Beatbox</button>
+<input type="file" id="loopf" accept="audio/*" hidden><input type="file" id="sampf" accept="audio/*" multiple hidden>
+</form><p id="msg" role="status">Klangbibliothek wird berechnet …</p>
+
+</div>
+<style>
+#seq .bar{justify-content:space-between;margin-bottom:10px}
+.seg{display:flex;flex-wrap:wrap;gap:4px}.seg button{padding:0 11px}
+#gw{overflow-x:auto}#grid{min-width:660px}
+.ln{display:grid;grid-template-columns:212px 1fr;gap:8px;margin-bottom:5px}
+.hd{display:flex;gap:4px;position:sticky;left:0;background:var(--pan);z-index:2}
+.hd button{min-height:42px;padding:0;width:29px;font-size:13px;font-weight:700}
+.hd button[aria-pressed=true]{background:var(--red);color:#fff}.hd .pad{background:var(--dk);color:#fff;box-shadow:0 2px 0 #111;flex:1;width:auto;text-align:left;padding:0 10px;border-left:7px solid var(--c);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px}
+.hd .pad.sel{background:var(--c);color:#111}
+.hd .pad.hit{filter:brightness(1.7)}
+.cs{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:4px}
+.st{position:relative;min-height:42px;padding:0;background:var(--dk2);border-radius:5px;touch-action:none;box-shadow:inset 0 -2px 0 #0007;font-size:13px;font-weight:700;overflow:hidden}
+.st:nth-child(8n+1),.st:nth-child(8n+2),.st:nth-child(8n+3),.st:nth-child(8n+4){background:#42423f}
+.st i{position:absolute;inset:auto 0 0 0;height:var(--h);background:var(--c);opacity:var(--o);transform:translateX(var(--x));border-radius:5px;box-shadow:inset 0 -3px 0 #0003;pointer-events:none}
+.st b{position:absolute;inset:auto 0 3px;text-align:center;color:#fff;text-shadow:0 1px 2px #000,0 0 4px #000;pointer-events:none}
+.st.gh{opacity:.4}.st.now{outline:2px solid #fff;outline-offset:-2px}
+</style>
+<div class="wrap"><section class="pan" id="seq" aria-label="Sequencer">
+<div class="row bar"><div class="seg" id="pats"></div><div class="seg" id="bars"></div></div>
+<div class="row bar"><div class="seg" id="layers"></div><small id="lhint"></small></div>
+<div id="gw"><div id="grid"></div></div>
+<div class="row" style="margin-top:10px"><button id="addp">+ Pad</button><button id="clr">Pattern leeren</button><button id="cpy">Pattern kopieren</button><button id="pst">Einfügen</button><button id="hum">Lebendiger machen</button><small>Tasten A S D F G H J K spielen die Pads</small></div>
+</section></div>
+<style>
+#two{margin-block:14px}#two .row{margin-bottom:10px}#ew{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:16px;align-items:start}#ew.one{grid-template-columns:minmax(0,1fr)}
+@media(max-width:860px){#ew{grid-template-columns:minmax(0,1fr)}}
+.kn{display:grid;grid-template-columns:repeat(auto-fill,minmax(82px,1fr));gap:12px 6px}
+.k{text-align:center;touch-action:none;cursor:ns-resize;border-radius:8px;user-select:none;font-size:13px}
+.k svg{width:54px;height:54px;display:block;margin:auto}
+.k em{font-style:normal;color:var(--mut);display:block}.k strong{font-weight:500}
+#wave{width:100%;height:180px;display:block;background:var(--scr);border-radius:6px}@media(max-width:860px){#wave{height:96px}}
+.drop{outline:4px dashed var(--red)!important;outline-offset:-4px}
+</style>
+<div class="wrap" id="two">
+<section class="pan" id="ed" aria-label="Pad-Editor">
+<div class="row"><div class="seg" id="tabs"></div></div>
+<div id="ew"><canvas id="wave"></canvas><div id="body"></div></div>
+</section></div>
+<style>
+#song{margin-bottom:18px}
+#blk{display:flex;gap:4px;overflow-x:auto;padding-bottom:6px}
+#blk button{flex:var(--n) 0 78px;min-height:62px;text-align:left;font-weight:700;line-height:1.25;border-top:6px solid var(--c)}
+#blk button.now{outline:3px solid var(--red);outline-offset:-3px}
+#blk span{display:block;font-weight:400;font-size:13px}
+#be{margin-top:10px}#be [data-o=mu]{background:var(--dk);color:#fff}
+#ex{padding-bottom:36px}
+</style>
+<div class="wrap"><section class="pan" id="song" aria-label="Song">
+<div class="row" style="margin-bottom:12px"><h2>Song</h2><button id="son" aria-pressed="false">Song abspielen</button>
+<select id="form" aria-label="Songform"><option value="club">Club</option><option value="song">Song</option><option value="hip">Hip-Hop</option></select><button class="go" id="mk">Song aus Pattern bauen</button><small id="sl"></small></div>
+<div id="blk"></div><div id="be" class="row"></div></section>
+<section id="ex" class="row"><h2>Exportieren</h2><button data-x="wav">Loop als WAV</button><button data-x="stems">Stems (ZIP)</button><button data-x="midi">MIDI</button><button data-x="song">Song als WAV</button><button data-x="smidi">Song als MIDI</button></section></div>
+<script src="net.js"></script><script src="engine.js"></script><script src="app.js"></script>
+</body></html>
