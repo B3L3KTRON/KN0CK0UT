@@ -3,12 +3,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-concurrency: { group: macos, cancel-in-progress: true }
+    inputs:
+      runner: { description: 'Rechnertyp, falls einer ausgelastet ist', default: macos-15-intel }
+concurrency: { group: "macos-${{ inputs.runner || 'macos-15-intel' }}", cancel-in-progress: true }
 permissions:
   contents: write
 jobs:
   build:
-    runs-on: macos-15-intel   # Apple-Silicon-Runner sind oft ausgelastet; Universal Binary läuft nativ auf M-Macs
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}   # Universal Binary, läuft auf jedem Typ für alle Macs
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
