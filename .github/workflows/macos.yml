@@ -3,11 +3,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+concurrency: { group: macos, cancel-in-progress: true }
 permissions:
   contents: write
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel   # Apple-Silicon-Runner sind oft ausgelastet; Universal Binary läuft nativ auf M-Macs
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
