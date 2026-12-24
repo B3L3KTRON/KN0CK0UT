@@ -22,7 +22,7 @@ class Editor : public juce::AudioProcessorEditor, public juce::DragAndDropContai
 {
 public:
     explicit Editor (Processor&);
-    ~Editor() override { stopTimer(); }
+    ~Editor() override { p.koUi = false; stopTimer(); }
     void paint (juce::Graphics&) override;
     void resized() override;
 private:

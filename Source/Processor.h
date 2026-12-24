@@ -2,7 +2,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Bank.h"
 
-struct Event { enum Kind { step, hit, note } k; int a = 0, b = 0, c = 0; double x = 0, y = 0; };
+struct Event { enum Kind { step, hit, note, combo } k; int a = 0, b = 0, c = 0; double x = 0, y = 0; };
 
 class Processor : public juce::AudioProcessor
 {
@@ -38,6 +38,8 @@ public:
     std::atomic<bool> uiPlay { false }, songOn { false }, hostSync { true }, midiOut { false }, hostRuns { false }, running { false };
     std::atomic<double> bpmNow { 120 }, boxBeats { -1 }; // boxBeats: Einzähler/Beatbox-Aufnahme in Schlägen, -1 = aus
     std::atomic<bool> boxArm { false };
+    void fire (int c) { engine.wantCombo = c; }
+    std::atomic<bool> koUi { false };
     std::atomic<int> patOverride { -1 }, stateVersion { 0 };
     juce::SharedResourcePointer<ko::Bank> bank;
     int editorW = 1240, editorH = 900;
@@ -47,7 +49,7 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
     void toUI (const Event& e) { int a, b, c, d; toUi.prepareToWrite (1, a, b, c, d); if (b) { uiEv[(size_t) a] = e; toUi.finishedWrite (1); } }
     juce::AudioProcessorValueTreeState params;
-    struct PadParams { std::atomic<float>*vol, *pan, *pitch, *filt, *rev, *dly, *mute; }; std::array<PadParams, ko::maxPads> pp; std::atomic<float>*pVol, *pFilt;
+    struct PadParams { std::atomic<float>*vol, *pan, *pitch, *filt, *rev, *dly, *mute; }; std::array<PadParams, ko::maxPads> pp; std::atomic<float>*pVol, *pFilt, *pKo; bool koMidi = false;
     ko::Engine engine; ko::Mod mod; ko::Rng rnd { 1 };
     juce::SpinLock stateLock; ko::StateP cur, active; std::vector<ko::StateP> keep; juce::String json; juce::CriticalSection jsonLock; ko::SP aud, audActive; float audGain = 1;
     std::atomic<double> startPos { 0 }; std::atomic<bool> restart { false }; double pos = 0, boxT = 0; bool boxOn = false; int boxLast = -1;

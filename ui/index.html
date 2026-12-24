@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8">
 <title>KN0CK0UT Drum-Machine</title>
-<meta name="claude:search" content="KN0CK0UT ist eine spielbare Drum-Machine im Browser mit Step-Sequencer, 3D-Klangkarte, Kick-Synth, Beat-Generator per Text, Loop-Umbau, Beatbox-Eingabe und Song-Bau. Man klickt Beats, formt Klänge und exportiert WAV, Stems und MIDI. Helles Gehäuse mit schwarzem Display, in dem die Klänge in einem 3D-Boxring liegen, rote gegen blaue Ecke. Auch: Groovebox, Beat Maker, Drum Sequencer.">
+<meta name="claude:search" content="KN0CK0UT ist eine spielbare Drum-Machine im Browser mit Step-Sequencer, 3D-Klangkarte, Kick-Synth, Beat-Generator per Text, Sparring gegen einen antwortenden Gegner, Kombos, K.O.-Knopf, Loop-Umbau, Beatbox und Song-Bau. Man klickt Beats, formt Klänge und exportiert WAV, Stems und MIDI. Helles Gehäuse mit schwarzem Display, in dem die Klänge in einem 3D-Boxring liegen, rote gegen blaue Ecke. Auch: Groovebox, Beat Maker, Drum Sequencer.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&display=swap">
 <style>
@@ -42,6 +42,7 @@ input[type=number]{appearance:textfield;-moz-appearance:textfield}input::-webkit
 <header class="row">
 <h1><svg viewBox="0 -8 820 112" role="img" aria-label="KN0CK0UT"><path transform="translate(0)" d="M0 0h28v35L55 0h34L54 47l37 53H57L28 60v40H0z" fill="#1b1b1a" fill-rule="evenodd"/><path transform="translate(97)" d="M0 0h30l28 46V0h28v100H56L28 54v46H0z" fill="#1b1b1a" fill-rule="evenodd"/><path transform="translate(190)" d="M26 0h28q26 0 26 26v48q0 26-26 26H26Q0 100 0 74V26Q0 0 26 0zM40 27q-12 0-12 12v22q0 12 12 12t12-12V39q0-12-12-12z" fill="#1b1b1a" fill-rule="evenodd"/><path transform="translate(190)" d="M26 60L54 29v11L26 71z" fill="#1b1b1a"/><path transform="translate(277)" d="M26 0h52v28H34q-6 0-6 6v32q0 6 6 6h44v28H26Q0 100 0 74V26Q0 0 26 0z" fill="#1b1b1a" fill-rule="evenodd"/><path transform="translate(362)" d="M0 0h28v35L55 0h34L54 47l37 53H57L28 60v40H0z" fill="#1b1b1a" fill-rule="evenodd"/><g transform="translate(460)"><g id="lg"><path d="M0 24q0-6 6-6h20v66H6q-6 0-6-6z" fill="#1b1b1a"/><path d="M9 18h7v66H9z" fill="#d9d8d2"/><path d="M31 20Q36-4 72-4h16q38 0 38 46 0 58-44 58H45q-14 0-14-14z" fill="#e0360f"/><path d="M31 27C48 19 66 18 80 21q18 4 15 20-3 15-21 13-15-2-22 5-7 8-21 9" fill="#e0360f" stroke="#d9d8d2" stroke-width="5" stroke-linejoin="round"/></g></g><g transform="translate(600)"><g id="lu"><path transform="translate(0,-3) rotate(9 40 100)" d="M0 0h28v66q0 7 7 7h10q7 0 7-7V0h28v74q0 26-26 26H26Q0 100 0 74z" fill="#1b1b1a"/><path transform="translate(94,-1) rotate(19 28 100)" d="M0 0h84v28H56v72H28V28H0z" fill="#1b1b1a"/></g></g></svg></h1>
 <button id="play" title="Leertaste">Start</button>
+<button id="ko" title="Halten und loslassen, Taste X">K.O.</button>
 <button id="rec" aria-pressed="false" title="Pads live einspielen">Aufnahme</button>
 <label class="num">BPM <input id="bpm" type="number" min="40" max="220" step="1"></label>
 <label class="num">Swing <input id="swing" type="number" min="0" max="70" step="1"></label>
@@ -59,7 +60,7 @@ input[type=number]{appearance:textfield;-moz-appearance:textfield}input::-webkit
 #mi{color:#b5b4ad;display:block;padding:0 12px 8px}
 </style>
 <section id="ms" aria-label="Klangkarte"><canvas id="map"></canvas><small id="mi">Punkt anklicken: hören und aufs Pad legen</small>
-<div class="row b"><div id="tf"></div><div class="row act"><button id="sim">Ähnlicher Klang</button><button id="rnd">Zufälliger Klang</button><button id="lay" aria-pressed="false">Als zweite Ebene</button><button id="own">Eigene Samples</button></div></div></section>
+<div class="row b"><div id="tf"></div><div class="row act"><button id="sim">Ähnlicher Klang</button><button id="rnd">Zufälliger Klang</button><button id="lay" aria-pressed="false">Als zweite Ebene</button><button id="rd" aria-pressed="false">Ring-Fahrt</button><button id="own">Eigene Samples</button></div></div></section>
 <form id="make">
 <input type="text" id="prompt" aria-label="Beat beschreiben" placeholder="Beat beschreiben, z. B. dunkler Techno 134 BPM ohne Clap" value="90er House, warm">
 <button class="go" id="gen">Beat erzeugen</button>
@@ -90,7 +91,25 @@ input[type=number]{appearance:textfield;-moz-appearance:textfield}input::-webkit
 <div class="row bar"><div class="seg" id="pats"></div><div class="seg" id="bars"></div></div>
 <div class="row bar"><div class="seg" id="layers"></div><small id="lhint"></small></div>
 <div id="gw"><div id="grid"></div></div>
-<div class="row" style="margin-top:10px"><button id="addp">+ Pad</button><button id="clr">Pattern leeren</button><button id="cpy">Pattern kopieren</button><button id="pst">Einfügen</button><button id="hum">Lebendiger machen</button><small>Tasten A S D F G H J K spielen die Pads</small></div>
+<div class="row" style="margin-top:10px"><button id="addp">+ Pad</button><button id="clr">Pattern leeren</button><button id="cpy">Pattern kopieren</button><button id="pst">Einfügen</button><button id="hum">Lebendiger machen</button><small>Tasten A S D F G H J K spielen die Pads, 1 bis 8 die Kombos, X ist K.O.</small></div>
+</section></div>
+<style>
+#ko{min-height:48px;min-width:84px;font-weight:700;font-size:16px;background:#ffc400;box-shadow:0 2px 0 #a37d00,0 3px 3px #0003;touch-action:none;user-select:none;-webkit-user-select:none}#ko.on{background:var(--ink);color:#ffc400;transform:translateY(2px);box-shadow:none}
+#fight{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1.25fr) minmax(0,.8fr);gap:20px;margin-top:14px}
+@media(max-width:940px){#fight{grid-template-columns:minmax(0,1fr)}}
+#fight h2{margin-bottom:10px}#fight .row{margin-top:10px}
+#duel{width:100%;height:118px;display:block;background:var(--scr);border-radius:6px}
+#cbs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}@media(max-width:520px){#cbs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#cbs button{min-height:56px;padding:4px 6px;background:var(--dk);color:#fff;box-shadow:0 2px 0 #111;font-size:14px;line-height:1.2;touch-action:manipulation}#cbs b{display:block;color:#ffc400}#cbs .last{outline:2px solid var(--red);outline-offset:-2px}
+.rg{display:block;margin-bottom:16px}.rg span{display:flex;justify-content:space-between;gap:8px;font-weight:600}.rg em{font-style:normal;font-weight:400;color:var(--mut)}
+input[type=range]{appearance:none;-webkit-appearance:none;width:100%;height:44px;margin:0;background:linear-gradient(#a9a8a0,#a9a8a0) center/100% 6px no-repeat}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:34px;border-radius:5px;background:var(--dk);border:0;border-top:5px solid var(--red)}
+input[type=range]::-moz-range-thumb{width:26px;height:30px;border-radius:5px;background:var(--dk);border:0;border-top:5px solid var(--red)}
+</style>
+<div class="wrap"><section class="pan" id="fight" aria-label="Kampf">
+<div><h2>Sparring</h2><canvas id="duel" aria-label="Dein Takt und die Antwort des Gegners"></canvas><div class="row"><button id="sp" class="go" aria-pressed="false">Sparring starten</button><div class="seg" id="foes"></div><button id="keep">Runde behalten</button></div></div>
+<div><h2>Kombos</h2><div id="cbs"></div><div class="row"><button id="cm">Takt als Kombo merken</button></div></div>
+<div><h2>Verfassung</h2><label class="rg"><span>Gewichtsklasse <em id="wn">Mittelgewicht</em></span><input id="wt" type="range" min="-100" max="100" step="1"></label><label class="rg"><span>Kondition <em id="cn">frisch</em></span><input id="cd" type="range" min="0" max="100" step="1"></label></div>
 </section></div>
 <style>
 #two{margin-block:14px}#two .row{margin-bottom:10px}#ew{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:16px;align-items:start}#ew.one{grid-template-columns:minmax(0,1fr)}

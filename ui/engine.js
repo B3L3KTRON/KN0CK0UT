@@ -80,7 +80,7 @@ function cloneKick(d){
 const KC={};function kickBuf(k){const id=[k.f0,k.f1,k.sweep,k.dec,k.click,k.drive].map(x=>x.toFixed(4)).join();if(!KC[id]){const ks=Object.keys(KC);if(ks.length>40)delete KC[ks[0]];KC[id]={id,d:kickSynth(k)}}return KC[id]}
 
 /* ---------- Zustand ---------- */
-const PD={vol:0,pan:0,pitch:0,att:0,dec:1,punch:0,drive:0,crush:0,hp:20,cut:20000,res:.7,rev:0,dly:0,duck:0,choke:0,mix2:.7,start:0};
+const PD={vol:0,pan:0,pitch:0,att:0,dec:1,punch:0,drive:0,crush:0,hp:20,cut:20000,res:.7,rev:0,dly:0,duck:0,choke:0,mix2:.7,start:0,path:null,pb:16};
 const newPad=(type,s)=>({type,s,s2:null,ks:null,m:0,so:0,lk:0,...PD,vol:T[type][3],choke:type=='hat'||type=='open'?1:0});
 const newLane=()=>({len:0,st:Array(64).fill(null)});
 const newPat=n=>({bars:2,ln:Array.from({length:n},newLane)});
@@ -91,7 +91,8 @@ const patLen=p=>p.bars*16,laneLen=(p,l)=>p.ln[l].len||patLen(p);
 const isEmpty=p=>p.ln.every(l=>l.st.every(x=>!x));
 
 /* Alle Schläge eines 16tel-Schritts; gemeinsam für Live, Export und MIDI */
-function hits(S,pi,abs,rnd,sec){
+const emit=(out,l,s,sw,rnd,f,kick)=>{for(let k=0;k<s.r;k++){let o=sw+s.n+k/s.r,v=s.v*(s.r>1?.7+.3*(k+1)/s.r:1);if(f){o+=(rnd()-.5)*.2*f*(kick?.25:1)+(kick?0:.05*f);v=clamp(v*(1+(rnd()-.5)*.8*f*(kick?.4:1)),.05,1)}out.push({l,o,v,p:s.p,a:s.a})}};
+function hits(S,pi,abs,rnd,sec,f=0){
   const P=S.pats[pi],out=[],solo=S.pads.some(p=>p.so),sw=abs%2?S.swing/200:0;
   const bar=sec?Math.floor(abs/16):0,fill=sec&&sec.fill&&bar==sec.bars-1&&abs%16>=(sec.fill==2?8:12);
   let roll=S.pads.findIndex(p=>p.type=='snare');if(roll<0)roll=S.pads.findIndex(p=>p.type=='clap');
@@ -100,9 +101,58 @@ function hits(S,pi,abs,rnd,sec){
     if(l==roll&&sec&&sec.build){const g=Math.floor(abs/(sec.bars*16)*4),ev=[4,2,1,1][g];if(abs%ev==0){const n=g==3?2:1;for(let k=0;k<n;k++)out.push({l,o:k/n,v:.35+.6*abs/(sec.bars*16),p:abs/(sec.bars*16)*5,a:0})}return}
     if(fill){if(l==roll){const k=abs%4;out.push({l,o:0,v:.5+k*.15,p:0,a:0});if(k==3)out.push({l,o:.5,v:.9,p:0,a:0})}if(l==roll||pad.type=='hat'||pad.type=='open')return}
     const n=laneLen(P,l),s=L.st[abs%n];if(!s||!whenOk(s.w,Math.floor(abs/n))||s.c<1&&rnd()>s.c)return;
-    for(let k=0;k<s.r;k++)out.push({l,o:sw+s.n+k/s.r,v:s.v*(s.r>1?.7+.3*(k+1)/s.r:1),p:s.p,a:s.a})});
+    emit(out,l,s,sw,rnd,f,pad.type=='kick')});
   return out}
 const songBars=S=>S.song.flatMap((e,i)=>Array.from({length:e.bars},(_,b)=>({e,i,b})));
+
+/* ---------- Kampf: Kondition, Gewicht, Sparring, Kombos, K.O. ---------- */
+// Kondition: ermüdet über 32 Takte bis zum eingestellten Wert
+const fatigue=(S,bar)=>S.cond?S.cond*(.3+.7*Math.min(1,bar/32)):0;
+// Gewichtsklasse: formt alle Pads gemeinsam, ohne deren Einstellungen zu verändern
+function heft(p,w){if(!w)return p;const hi='hat open shaker cymbal'.includes(p.type),u=-w;return w>0?{...p,vol:p.vol<=-48?p.vol:p.vol-4*w,pitch:p.pitch-(hi?1.5:3)*w,dec:Math.min(1,p.dec*(1+.5*w)),punch:Math.min(1,p.punch+.35*w),drive:Math.min(1,p.drive+(hi?.06:.22)*w)}:{...p,vol:p.vol<=-48?p.vol:p.vol+4*u,pitch:p.pitch+(hi?2:4)*u,dec:p.dec*(1-.45*u),drive:p.drive*(1-u),hp:Math.max(p.hp,20*5**u)}}
+// Ring-Fahrt: Stelle auf dem Pfad (hin und zurück) an Schritt g -> [Klang, nächster Klang, Mischung]
+function travel(p,g){const n=p.path.length,q=(g/16/p.pb)%1,x=(1-Math.abs(2*q-1))*(n-1),i=Math.min(n-2,Math.floor(x));return[i,i+1,x-i]}
+const findPad=(S,...ts)=>{for(const t of ts){const i=S.pads.findIndex(p=>p.type==t&&!p.m);if(i>=0)return i}return-1};
+const TIME=['hat','open','shaker','cymbal'];
+// Antwort des Gegners auf Takt r0 des Patterns. k: 0 Techniker, 1 Puncher, 2 Tänzer
+function counter(S,pi,r0,k,seed){
+  const P=S.pats[pi],r=rng(seed),N=S.pads.length,at=(l,i)=>P.ln[l].st[(r0*16+i)%laneLen(P,l)],out=S.pads.map(()=>Array(16).fill(null));
+  const K=findPad(S,'kick'),B=findPad(S,'snare','clap'),C=findPad(S,'rim','perc','tom','bell'),D=findPad(S,'perc','tom','bell','rim'),O=findPad(S,'open');
+  const put=(l,i,v,o)=>{if(l>=0)out[l][i%16]=step(v,o)},copy=(l,i,o)=>out[l][i]={...at(l,i),w:0,...o};
+  const occ=Array(16).fill(0);for(let l=0;l<N;l++)if(!TIME.includes(S.pads[l].type))for(let i=0;i<16;i++)if(at(l,i))occ[i]=1;
+  const sc=occ.map((_,i)=>{let d=8;for(let j=0;j<16;j++)if(occ[j])d=Math.min(d,Math.abs(i-j),16-Math.abs(i-j));return i?d+(i%2?0:.2)+r()*.5:-1}),gap=sc.map((_,i)=>i).sort((a,b)=>sc[b]-sc[a]||a-b);
+  for(let l=0;l<N;l++)for(let i=0;i<16;i++)if(at(l,i)&&TIME.includes(S.pads[l].type)&&(k!=1||i%4==2))copy(l,i);
+  if(K>=0&&k!=1)for(let i=0;i<16;i++)if(at(K,i))copy(K,i);
+  if(B>=0)for(let i=0;i<16;i++)if(at(B,i)&&(k!=2||i%8==4))copy(B,i,k==1?{v:1}:{});
+  if(k==0){put(C,gap[0],.75);put(D,gap[1],.6);put(C,gap[2],.45)}
+  if(k==1){put(K,0,1);put(K,gap[0],1);put(K,gap[1],.9);put(B,13,.6);put(B,14,.8);put(B,15,1,{r:2})}
+  if(k==2){let n=0;for(let l=0;l<N;l++)if(l!=K&&!TIME.includes(S.pads[l].type))for(let i=0;i<16;i++)if(at(l,i))put(n++%2?D:C,i+3,at(l,i).v*.85,{n:.06});
+    for(let i=0;i<16;i++)if(B>=0&&!out[B][i]&&r()<.35)put(B,i,.22+r()*.2);for(let i=2;i<16;i+=4)if(r()<.6)put(O,i,.6)}
+  if(K>=0&&!out[K][0])put(K,0,.95);
+  return out}
+// Kombos sind nach Trommelart notiert und passen dadurch auf jedes Kit
+const FAM={kick:['kick','tom'],snare:['snare','clap','rim'],clap:['clap','snare','rim'],hat:['hat','shaker','open'],open:['open','cymbal','hat'],rim:['rim','perc','snare'],perc:['perc','rim','tom'],shaker:['shaker','hat'],tom:['tom','perc','kick'],bell:['bell','perc','rim'],cymbal:['cymbal','open']};
+const roll16=(t,n,d,a,b)=>Array.from({length:n},(_,i)=>[t,i*d,a+(b-a)*i/(n-1),0]);
+const COMBOS=()=>[{name:'1-2',len:4,h:[['rim',0,.8,0],['snare',1,1,0]]},{name:'1-2-Haken',len:4,h:[['rim',0,.75,0],['snare',1,.85,0],['clap',3,1,0]]},{name:'Körper-Kopf',len:4,h:[['kick',0,.9,0],['kick',1.5,.8,0],['snare',3,1,0]]},{name:'Uppercut',len:4,h:[['tom',0,.7,-5],['tom',1,.8,0],['tom',2,.9,5],['snare',3,1,0]]},
+  {name:'Deckung',len:4,h:roll16('hat',8,.5,.35,.9)},{name:'Konter',len:4,h:[['rim',.5,.7,0],['perc',1.5,.85,0],['snare',2.5,.9,0],['kick',3,1,0]]},{name:'Wirbel',len:8,h:roll16('snare',16,.5,.25,1)},{name:'Serie',len:16,h:[['kick',0,1,0],['rim',2,.7,0],['snare',3,.8,0],['kick',5,.8,0],['tom',6,.8,-3],['tom',7,.85,2],['snare',8,.95,0],['kick',10,.9,0],['perc',11,.7,0],...roll16('snare',4,1,.6,1).map(x=>[x[0],x[1]+12,x[2],0])]}];
+const comboHits=(S,c)=>c.h.map(([t,o,v,p])=>({l:findPad(S,...(FAM[t]||[t])),o,v,p,a:0})).filter(h=>h.l>=0);
+/* Ein Schritt mit allem. n: laufender Schritt, F: Live-Zustand {want,cb,ko,ks,k,quiet} oder null (Export ohne Live-Teile) */
+function seqStep(S,n,song,rnd,F){
+  let pi=S.cur,abs=n,bi=-1,who=0,hs;const f=fatigue(S,n>>4),R={drop:false};
+  if(song&&S.song.length){const b=songBars(S),x=b[(n>>4)%b.length];pi=x.e.pat;abs=x.b*16+n%16;bi=x.i;hs=hits(S,pi,abs,rnd,x.e,f)}
+  else if(F&&S.spar&&S.spar.on){const b=n>>4,rd=b>>1;abs=rd*16+n%16;if(b&1){who=1;hs=[];const solo=S.pads.some(p=>p.so);counter(S,pi,rd,S.spar.k,S.spar.seed+rd*101).forEach((L,l)=>{const s=L[n%16],p=S.pads[l];if(s&&!p.m&&!(solo&&!p.so)&&!(s.c<1&&rnd()>s.c))emit(hs,l,s,n%2?S.swing/200:0,rnd,f,p.type=='kick')})}else hs=hits(S,pi,abs,rnd,null,f)}
+  else hs=hits(S,pi,abs,rnd,null,f);
+  if(F){const b=n%16;
+    if(F.want!=null&&n%4==0){F.cb={c:F.want,s:n};R.combo=F.want;F.want=null}
+    if(F.cb){const d=n-F.cb.s,c=S.combos[F.cb.c];if(!c||d>=c.len||d<0)F.cb=null;else{const ch=comboHits(S,c);hs=hs.filter(h=>!ch.some(x=>x.l==h.l));for(const x of ch)if(Math.floor(x.o)==d)hs.push({...x,o:x.o-d+(n%2?S.swing/200:0)})}}
+    if(F.ko&&F.ks==null)F.ks=n;
+    if(F.ks!=null){
+      if(F.quiet&&b==0){F.ks=null;F.quiet=false;F.k=0;if(F.ko==2)F.ko=0;R.drop=true;const K=findPad(S,'kick');if(K>=0){hs=hs.filter(h=>h.l!=K);hs.push({l:K,o:0,v:1,p:0,a:0})}hs.push({l:-2,o:0,v:1,p:0,a:0})}
+      else{F.k=Math.min(1,(n-F.ks+1)/32);if(F.ko==2&&b>=12)F.quiet=true;
+        if(F.quiet)hs=[];else{const k=F.k,q=Math.min(3,Math.floor(k*4)),ev=[4,2,1,1][q],l=findPad(S,'snare','clap','rim','perc');hs=hs.filter(h=>h.l!=l&&!(k>.5&&S.pads[h.l].type=='kick'));if(l>=0&&n%ev==0)for(let j=0;j<(q==3?2:1);j++)hs.push({l,o:j/(q==3?2:1),v:.35+.6*k,p:7*k,a:0})}}}}
+  for(const h of hs)h.g=n;
+  return{hs,pi,abs,bi,who,f,k:F?F.k||0:0,quiet:!!(F&&F.quiet),drop:R.drop,combo:R.combo}}
+const BOOM={f0:260,f1:36,sweep:.045,dec:.75,click:1,drive:3.5};
 
 /* ---------- Audio-Graph (Live und Offline identisch) ---------- */
 let IR=null;
@@ -111,18 +161,25 @@ function curve(drive,crush){if(!drive&&!crush)return null;const n=4097,c=new Flo
 function makeGraph(ctx,S,stem){
   const G={ctx,pads:[],last:{},bufs:new WeakMap()},N=(t,o={})=>{const n=ctx['create'+t]();for(const k in o)n[k]&&n[k].setValueAtTime?n[k].value=o[k]:n[k]=o[k];return n};
   G.sum=N('Gain');G.lo=N('BiquadFilter',{type:'lowshelf',frequency:160});G.hi=N('BiquadFilter',{type:'highshelf',frequency:4500});G.dr=N('WaveShaper');G.cmp=N('DynamicsCompressor',{ratio:3,attack:.012,release:.16,knee:8});G.lim=N('DynamicsCompressor',{threshold:-2,ratio:20,attack:.001,release:.07,knee:0});G.out=N('Gain');
-  if(stem)G.sum.connect(ctx.destination);else G.sum.connect(G.lo).connect(G.hi).connect(G.dr).connect(G.cmp).connect(G.lim).connect(G.out).connect(ctx.destination);
-  G.rev=N('Convolver');const b=ctx.createBuffer(2,impulse()[0].length,SR);IR.forEach((a,i)=>b.copyToChannel(a,i));G.rev.buffer=b;G.rin=N('BiquadFilter',{type:'highpass',frequency:180});G.rin.connect(G.rev).connect(G.sum);
+  G.dry=N('Gain');G.dry.connect(G.sum);G.ksend=N('Gain',{gain:0});G.dry.connect(G.ksend);G.kh=N('BiquadFilter',{type:'highpass',frequency:10});G.gate=N('Gain');
+  if(stem)G.sum.connect(ctx.destination);else G.sum.connect(G.kh).connect(G.gate).connect(G.lo).connect(G.hi).connect(G.dr).connect(G.cmp).connect(G.lim).connect(G.out).connect(ctx.destination);
+  G.rev=N('Convolver');const b=ctx.createBuffer(2,impulse()[0].length,SR);IR.forEach((a,i)=>b.copyToChannel(a,i));G.rev.buffer=b;G.rin=N('BiquadFilter',{type:'highpass',frequency:180});G.rin.connect(G.rev).connect(G.sum);G.ksend.connect(G.rin);
   G.dly=ctx.createDelay(2);G.fb=N('Gain');G.dhp=N('BiquadFilter',{type:'bandpass',frequency:1400,Q:.4});G.dly.connect(G.dhp).connect(G.fb).connect(G.dly);G.dhp.connect(G.sum);
   G.addPad=()=>{const p={in:N('Gain'),sh:N('WaveShaper'),hp:N('BiquadFilter',{type:'highpass'}),lp:N('BiquadFilter',{type:'lowpass'}),vol:N('Gain'),duck:N('Gain'),pan:N('StereoPanner'),rv:N('Gain'),dl:N('Gain')};
-    p.in.connect(p.sh).connect(p.hp).connect(p.lp).connect(p.vol).connect(p.duck).connect(p.pan);p.pan.connect(G.sum);p.pan.connect(p.rv).connect(G.rin);p.pan.connect(p.dl).connect(G.dly);G.pads.push(p)};
-  G.apply=S=>{while(G.pads.length<S.pads.length)G.addPad();
-    S.pads.forEach((d,i)=>{const p=G.pads[i],k=d.drive+'_'+d.crush;if(p.k!=k){p.sh.curve=curve(d.drive,d.crush);p.k=k}
+    p.in.connect(p.sh).connect(p.hp).connect(p.lp).connect(p.vol).connect(p.duck).connect(p.pan);p.pan.connect(G.dry);p.pan.connect(p.rv).connect(G.rin);p.pan.connect(p.dl).connect(G.dly);G.pads.push(p)};
+  G.apply=S=>{G.S=S;while(G.pads.length<S.pads.length)G.addPad();
+    S.pads.forEach((d0,i)=>{const d=heft(d0,S.weight),p=G.pads[i],k=d.drive+'_'+d.crush;if(p.k!=k){p.sh.curve=curve(d.drive,d.crush);p.k=k}
       p.hp.frequency.value=d.hp;p.lp.frequency.value=d.cut;p.lp.Q.value=20*Math.log10(d.res);p.vol.gain.value=d.vol<=-48?0:10**(d.vol/20);p.pan.pan.value=d.pan;p.rv.gain.value=d.rev;p.dl.gain.value=d.dly});
-    const m=S.master;G.lo.gain.value=-m.tone*7;G.hi.gain.value=m.tone*7;if(G.dk!=m.drive){G.dr.curve=curve(m.drive*.6,0);G.dk=m.drive}G.cmp.threshold.value=-m.comp*28;G.out.gain.value=10**(m.vol/20);G.fb.gain.value=m.fb;G.dly.delayTime.value=60/S.bpm/4*3};
+    const m=S.master;const tn=clamp(m.tone-.3*(S.weight||0),-1.3,1.3),md=m.drive*.6+.3*(G.tire||0);G.lo.gain.value=-tn*7;G.hi.gain.value=tn*7;if(G.dk!=md){G.dr.curve=curve(md,0);G.dk=md}G.cmp.threshold.value=-m.comp*28;G.out.gain.value=10**(m.vol/20);G.fb.gain.value=m.fb;G.dly.delayTime.value=60/S.bpm/4*3};
   G.buf=s=>{let b=G.bufs.get(s.d);if(!b){b=ctx.createBuffer(1,s.d.length,SR);b.copyToChannel(s.d,0);G.bufs.set(s.d,b)}return b};
-  G.play=(S,h,t)=>{const d=S.pads[h.l],p=G.pads[h.l];t=Math.max(t,ctx.currentTime);
-    const lays=[[d.ks?kickBuf(d.ks):SND[d.s],1]];if(d.s2&&SND[d.s2])lays.push([SND[d.s2],d.mix2]);if(!lays[0][0])return;
+  G.perf=(r,t)=>{t=Math.max(t,ctx.currentTime);const T=(a,v,c)=>c?a.setTargetAtTime(v,t,c):a.setValueAtTime(v,t);
+    if(r.drop){for(const a of[G.kh.frequency,G.ksend.gain,G.gate.gain])a.cancelScheduledValues(t);T(G.kh.frequency,10);T(G.ksend.gain,0);T(G.gate.gain,1)}
+    else if(r.k||G.kk){T(G.kh.frequency,r.k?20*45**r.k:10,.05);T(G.ksend.gain,r.k*.4,.05);T(G.gate.gain,r.quiet?0:1,.006)}
+    G.kk=r.k;const f=Math.round(r.f*20)/20;if(f!=(G.tire||0)){G.tire=f;G.apply(G.S)}};
+  G.play=(S,h,t)=>{t=Math.max(t,ctx.currentTime);
+    if(h.l<0){const n=ctx.createBufferSource(),g=ctx.createGain();n.buffer=G.buf(kickBuf(BOOM));g.gain.value=.9;n.connect(g).connect(G.sum);n.start(t);return}
+    const d=heft(S.pads[h.l],S.weight),p=G.pads[h.l],tr=d.path&&d.path.length>1&&travel(d,h.g||0);
+    const lays=tr?[[SND[d.path[tr[0]]],Math.cos(tr[2]*Math.PI/2)],[SND[d.path[tr[1]]],Math.sin(tr[2]*Math.PI/2)]].filter(x=>x[0]):[[d.ks?kickBuf(d.ks):SND[d.s],1]];if(!tr&&d.s2&&SND[d.s2])lays.push([SND[d.s2],d.mix2]);if(!lays.length)return;if(!lays[0][0])return;
     const g=ctx.createGain(),v=h.v**1.6,e=g.gain;let dur=0;
     let out=g;if(h.a){out=ctx.createStereoPanner();out.pan.value=h.a;g.connect(out)}out.connect(p.in);
     for(const[s,m]of lays){const n=ctx.createBufferSource(),b=G.buf(s),o=d.start*b.duration*.8,q=2**((d.pitch+h.p)/12);n.buffer=b;n.playbackRate.value=q;const lg=ctx.createGain();lg.gain.value=m;n.connect(lg).connect(g);n.start(t,o);dur=Math.max(dur,(b.duration-o)/q)}
@@ -136,14 +193,14 @@ function makeGraph(ctx,S,stem){
 async function render(S,{song=false,lane=-1}={}){
   const st=60/S.bpm/4,bars=song?songBars(S):null,n=song?bars.length*16:patLen(S.pats[S.cur])*2,tail=song?2.5:.1;
   const c=new OfflineAudioContext(2,Math.ceil((n*st+tail)*SR),SR),stem=lane>=0,G=makeGraph(c,S,stem),r=rng(42);
-  for(let i=0;i<n;i++){const b=song&&bars[i>>4],hs=song?hits(S,b.e.pat,b.b*16+i%16,r,b.e):hits(S,S.cur,i,r);
+  for(let i=0;i<n;i++){const q=seqStep(S,i,song,r,null),hs=q.hs;G.tire=0;
     for(const h of hs){if(stem&&h.l!=lane){if(S.pads[h.l].type=='kick'&&S.pads[lane].duck){const t=Math.max(0,(i+h.o)*st),u=G.pads[lane].duck.gain;u.setValueAtTime(1,t);u.linearRampToValueAtTime(1-S.pads[lane].duck,t+.004);u.linearRampToValueAtTime(1,t+60/S.bpm*.7)}continue}G.play(S,h,Math.max(0,(i+h.o)*st))}}
   const b=await c.startRendering(),lat=stem?0:Math.round(.012*SR),half=Math.round(n/2*st*SR); // zwei Durchläufe, zweiten behalten: Hallfahnen sind eingewickelt
   return[0,1].map(k=>{const d=b.getChannelData(k);return song?d.slice(lat):d.slice(half+lat,half+lat+half)})}
 function wav(ch){const n=ch[0].length,b=new DataView(new ArrayBuffer(44+n*6)),s=(o,t)=>[...t].forEach((c,i)=>b.setUint8(o+i,c.charCodeAt(0)));s(0,'RIFF');b.setUint32(4,36+n*6,true);s(8,'WAVEfmt ');b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,2,true);b.setUint32(24,SR,true);b.setUint32(28,SR*6,true);b.setUint16(32,6,true);b.setUint16(34,24,true);s(36,'data');b.setUint32(40,n*6,true);
   let o=44;for(let i=0;i<n;i++)for(const c of ch){const v=Math.round(clamp(c[i],-1,1)*8388607);b.setUint8(o++,v&255);b.setUint8(o++,v>>8&255);b.setUint8(o++,v>>16&255)}return new Uint8Array(b.buffer)}
 function midi(S,song){const ev=[],bars=song?songBars(S):null,n=song?bars.length*16:patLen(S.pats[S.cur]),r=rng(42);
-  for(let i=0;i<n;i++){const b=song&&bars[i>>4];for(const h of song?hits(S,b.e.pat,b.b*16+i%16,r,b.e):hits(S,S.cur,i,r)){const t=Math.max(0,Math.round((i+h.o)*120)),k=T[S.pads[h.l].type][2];ev.push([t,0x99,k,clamp(Math.round(h.v*127),1,127)],[t+50,0x89,k,0])}}
+  for(let i=0;i<n;i++){for(const h of seqStep(S,i,song,r,null).hs){const t=Math.max(0,Math.round((i+h.o)*120)),k=T[S.pads[h.l].type][2];ev.push([t,0x99,k,clamp(Math.round(h.v*127),1,127)],[t+50,0x89,k,0])}}
   ev.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const vl=x=>{const o=[x&127];while(x>>=7)o.unshift(x&127|128);return o},us=Math.round(6e7/S.bpm),d=[0,255,81,3,us>>16&255,us>>8&255,us&255];let l=0;for(const[t,...m]of ev){d.push(...vl(t-l),...m);l=t}d.push(...vl(Math.max(0,n*120-l)),255,47,0);
   return new Uint8Array([77,84,104,100,0,0,0,6,0,0,0,1,1,224,77,84,114,107,d.length>>>24,d.length>>16&255,d.length>>8&255,d.length&255,...d])}
 function zip(files){const tb=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xEDB88320^n>>>1:n>>>1;return n>>>0}),parts=[],cd=[];let off=0;

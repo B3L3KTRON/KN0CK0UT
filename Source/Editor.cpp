@@ -55,6 +55,8 @@ var Editor::call (const Array<var>& a, WebBrowserComponent::NativeFunctionComple
     if (c == "play") { p.songOn = (bool) arg (2); p.play ((bool) arg (1), (int) arg (3)); }
     if (c == "song") p.songOn = (bool) arg (1);
     if (c == "trig") p.push ({ Event::note, (int) arg (1), 0, 0, (double) arg (2) });
+    if (c == "ko") p.koUi = (bool) arg (1);
+    if (c == "fire") p.fire ((int) arg (1));
     if (c == "audition") p.audition (arg (1).toString(), (float) (double) arg (2));
     if (c == "sample") { MemoryOutputStream m; if (Base64::convertFromBase64 (m, arg (4).toString())) p.bank->add (arg (1).toString(), arg (2).toString(), arg (3).toString(), m.getMemoryBlock()); }
     if (c == "export") { exportTo (arg (1).toString(), std::move (done)); done = nullptr; }
@@ -76,9 +78,9 @@ void Editor::exportTo (const String& kind, WebBrowserComponent::NativeFunctionCo
 void Editor::timerCallback()
 {
     if (version != p.stateVersion) { version = p.stateVersion; for (auto* c : strip) c->repaint(); web.goToURL (WebBrowserComponent::getResourceProviderRoot()); return; }
-    auto* o = new DynamicObject(); var r (o); Array<var> hits, notes; var step; bool any = false;
-    p.drain ([&] (const Event& e) { any = true; if (e.k == Event::step) step = Array<var> { e.a, e.b, e.c, e.x }; if (e.k == Event::hit) hits.add (e.a); if (e.k == Event::note) notes.add (Array<var> { e.a, e.x, e.y }); });
-    o->setProperty ("hits", hits); o->setProperty ("notes", notes); if (! step.isVoid()) o->setProperty ("step", step);
+    auto* o = new DynamicObject(); var r (o); Array<var> hits, notes, combos; var step; bool drop = false; bool any = false;
+    p.drain ([&] (const Event& e) { any = true; if (e.k == Event::step) { step = Array<var> { e.a, e.b, e.c, e.x, e.y == 2.0 ? 1.0 : jmax (0.0, e.y), e.y == 2.0 }; drop = drop || e.y < 0; } if (e.k == Event::combo) combos.add (Array<var> { e.a, e.b }); if (e.k == Event::hit) hits.add (e.a); if (e.k == Event::note) notes.add (Array<var> { e.a, e.x, e.y }); });
+    o->setProperty ("hits", hits); o->setProperty ("notes", notes); o->setProperty ("combos", combos); o->setProperty ("drop", drop); if (! step.isVoid()) o->setProperty ("step", step);
     o->setProperty ("play", p.running.load()); o->setProperty ("host", p.hostRuns.load()); o->setProperty ("bpm", p.bpmNow.load()); o->setProperty ("cur", p.patOverride.load());
     if (boxing)
     {

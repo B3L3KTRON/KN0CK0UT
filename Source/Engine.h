@@ -116,21 +116,25 @@ inline Buf make (int type, Rng r)
 struct Step { bool on = false; float v = .85f, c = 1, n = 0, a = 0; int r = 1, p = 0, w = 0; };
 struct Lane { int len = 0; std::array<Step, 64> st; };
 struct Pattern { int bars = 2; std::vector<Lane> ln; int len() const { return bars * 16; } int laneLen (size_t l) const { return ln[l].len > 0 ? ln[l].len : len(); } };
-struct Pad { int type = perc; SP a, b; bool m = false, so = false; float vol = 0, pan = 0, pitch = 0, att = 0, dec = 1, punch = 0, drive = 0, crush = 0, hp = 20, cut = 20000, res = .7f, rev = 0, dly = 0, duck = 0, mix2 = .7f, start = 0; int choke = 0, out = 0; };
+struct Pad { int type = perc; SP a, b; bool m = false, so = false; float vol = 0, pan = 0, pitch = 0, att = 0, dec = 1, punch = 0, drive = 0, crush = 0, hp = 20, cut = 20000, res = .7f, rev = 0, dly = 0, duck = 0, mix2 = .7f, start = 0; int choke = 0, out = 0; std::vector<SP> path; int pb = 16; };
 struct Section { int bars = 4, pat = 0, fill = 0; bool build = false; std::vector<bool> mute; };
+struct ComboHit { int type; double o; float v, p; };
+struct Combo { int len = 4; std::vector<ComboHit> h; };
 struct State
 {
     double bpm = 120, swing = 0; int cur = 0;
     std::vector<Pad> pads; std::vector<Pattern> pats; std::vector<Section> song;
     std::vector<std::pair<int, int>> bars; // Takt -> (Block, Takt im Block)
     float mVol = 0, mTone = 0, mDrive = 0, mComp = 0, mFb = .4f;
+    double cond = 0; bool spar = false; int foe = 0; uint32_t sparSeed = 0; std::vector<Combo> combos;
 };
 using StateP = std::shared_ptr<const State>;
 
 // Automatisierbare Versätze aus dem Host (neutral = 0)
 struct Mod { std::array<float, maxPads> vol {}, pan {}, pitch {}, filt {}, rev {}, dly {}, mute {}; float mVol = 0, mFilt = 0; };
 
-struct Hit { int l; double o; float v, p, a; };
+struct Hit { int l; double o; float v, p, a; int g = 0; };
+enum { boom = -2 }; // Spur des K.O.-Treffers
 using Hits = std::vector<Hit>;
 
 inline bool whenOk (int w, int c)
@@ -139,7 +143,17 @@ inline bool whenOk (int w, int c)
     if (w <= 0) return true; if (w >= 10) return c > 0; return c % Y[w] == X[w] - 1;
 }
 
-template <class Rnd> void hits (const State& S, int pi, int abs, const Section* sec, Rnd&& rnd, Hits& out, const Mod* mod = nullptr)
+template <class Rnd> void emit (Hits& out, int l, const Step& s, double sw, Rnd&& rnd, double f, bool isKick)
+{
+    for (int k = 0; k < s.r; ++k)
+    {
+        double o = sw + s.n + (double) k / s.r, v = s.r > 1 ? s.v * (.7 + .3 * (k + 1) / s.r) : s.v;
+        if (f > 0) { o += (rnd() - .5) * .2 * f * (isKick ? .25 : 1) + (isKick ? 0 : .05 * f); v = juce::jlimit (.05, 1.0, v * (1 + (rnd() - .5) * .8 * f * (isKick ? .4 : 1))); }
+        out.push_back ({ l, o, (float) v, (float) s.p, s.a });
+    }
+}
+
+template <class Rnd> void hits (const State& S, int pi, int abs, const Section* sec, Rnd&& rnd, Hits& out, const Mod* mod = nullptr, double f = 0)
 {
     out.clear(); if (! juce::isPositiveAndBelow (pi, (int) S.pats.size())) return;
     const auto& P = S.pats[(size_t) pi]; bool solo = false; for (auto& p : S.pads) solo = solo || p.so;
@@ -164,8 +178,103 @@ template <class Rnd> void hits (const State& S, int pi, int abs, const Section* 
         }
         const int n = std::max (1, P.laneLen (li)); const auto& s = P.ln[li].st[(size_t) (abs % n)];
         if (! s.on || ! whenOk (s.w, abs / n) || (s.c < 1 && rnd() > s.c)) continue;
-        for (int k = 0; k < s.r; ++k) out.push_back ({ l, sw + s.n + (double) k / s.r, s.r > 1 ? s.v * (.7f + .3f * (float) (k + 1) / (float) s.r) : s.v, (float) s.p, s.a });
+        emit (out, l, s, sw, rnd, f, pad.type == kick);
     }
+}
+
+//==============================================================================
+// Kampf: Kondition, Sparring, Kombos, K.O. (Gewichtsklasse steckt schon in den Pads, siehe Bank.h). Spiegel von ui/engine.js
+inline double fatigue (const State& S, int bar) { return S.cond > 0 ? S.cond * (.3 + .7 * std::min (1.0, bar / 32.0)) : 0; }
+inline int findPad (const State& S, std::initializer_list<int> ts) { for (int t : ts) for (size_t i = 0; i < S.pads.size(); ++i) if (S.pads[i].type == t && ! S.pads[i].m) return (int) i; return -1; }
+inline bool isTime (int t) { return t == hat || t == open || t == shaker || t == cymbal; }
+using Answer = std::array<std::array<Step, 16>, maxPads>;
+
+inline void counter (const State& S, int pi, int r0, int k, uint32_t seed, Answer& out)
+{
+    for (auto& l : out) for (auto& x : l) x = Step(); if (! juce::isPositiveAndBelow (pi, (int) S.pats.size())) return;
+    const auto& P = S.pats[(size_t) pi]; Rng r (seed); const int N = (int) std::min (S.pads.size(), P.ln.size()); static const Step none;
+    auto at = [&] (int l, int i) -> const Step& { return l < N ? P.ln[(size_t) l].st[(size_t) ((r0 * 16 + i) % std::max (1, P.laneLen ((size_t) l)))] : none; };
+    const int K = findPad (S, { kick }), B = findPad (S, { snare, clap }), C = findPad (S, { rim, perc, tom, bell }), D = findPad (S, { perc, tom, bell, rim }), O = findPad (S, { open });
+    auto put = [&] (int l, int i, double v, double n = 0, int rr = 1) { if (l < 0) return; Step x; x.on = true; x.v = (float) v; x.n = (float) n; x.r = rr; out[(size_t) l][(size_t) (i % 16)] = x; };
+    auto copy = [&] (int l, int i) -> Step& { auto& x = out[(size_t) l][(size_t) i]; x = at (l, i); x.w = 0; return x; };
+    auto type = [&] (int l) { return S.pads[(size_t) l].type; };
+    bool occ[16] {}; for (int l = 0; l < N; ++l) if (! isTime (type (l))) for (int i = 0; i < 16; ++i) if (at (l, i).on) occ[i] = true;
+    double sc[16]; int gap[16]; for (int i = 0; i < 16; ++i) { int d = 8; for (int j = 0; j < 16; ++j) if (occ[j]) d = std::min ({ d, std::abs (i - j), 16 - std::abs (i - j) }); gap[i] = i; sc[i] = i ? d + (i % 2 ? 0 : .2) + r() * .5 : -1; }
+    std::sort (gap, gap + 16, [&] (int a, int b) { return sc[a] != sc[b] ? sc[a] > sc[b] : a < b; });
+    for (int l = 0; l < N; ++l) for (int i = 0; i < 16; ++i) if (at (l, i).on && isTime (type (l)) && (k != 1 || i % 4 == 2)) copy (l, i);
+    if (K >= 0 && k != 1) for (int i = 0; i < 16; ++i) if (at (K, i).on) copy (K, i);
+    if (B >= 0) for (int i = 0; i < 16; ++i) if (at (B, i).on && (k != 2 || i % 8 == 4)) { auto& x = copy (B, i); if (k == 1) x.v = 1; }
+    if (k == 0) { put (C, gap[0], .75); put (D, gap[1], .6); put (C, gap[2], .45); }
+    if (k == 1) { put (K, 0, 1); put (K, gap[0], 1); put (K, gap[1], .9); put (B, 13, .6); put (B, 14, .8); put (B, 15, 1, 0, 2); }
+    if (k == 2)
+    {
+        int n = 0; for (int l = 0; l < N; ++l) if (l != K && ! isTime (type (l))) for (int i = 0; i < 16; ++i) if (at (l, i).on) put (n++ % 2 ? D : C, i + 3, (double) at (l, i).v * .85, .06);
+        for (int i = 0; i < 16; ++i) if (B >= 0 && ! out[(size_t) B][(size_t) i].on && r() < .35) put (B, i, .22 + r() * .2);
+        for (int i = 2; i < 16; i += 4) if (r() < .6) put (O, i, .6);
+    }
+    if (K >= 0 && ! out[(size_t) K][0].on) put (K, 0, .95);
+}
+
+inline int comboPad (const State& S, int type)
+{
+    switch (type)
+    {
+        case kick: return findPad (S, { kick, tom });          case snare: return findPad (S, { snare, clap, rim }); case clap: return findPad (S, { clap, snare, rim });
+        case hat: return findPad (S, { hat, shaker, open });   case open: return findPad (S, { open, cymbal, hat }); case rim: return findPad (S, { rim, perc, snare });
+        case perc: return findPad (S, { perc, rim, tom });     case shaker: return findPad (S, { shaker, hat });     case tom: return findPad (S, { tom, perc, kick });
+        case bell: return findPad (S, { bell, perc, rim });    default: return findPad (S, { cymbal, open });
+    }
+}
+
+struct Fight { int want = -1, cb = -1, cs = 0, ko = 0, ks = -1; double k = 0; bool quiet = false; }; // Live-Zustand
+struct StepInfo { int pi = 0, abs = 0, bi = -1, combo = -1; bool foe = false, quiet = false, drop = false; double f = 0, k = 0; };
+
+template <class Rnd> StepInfo seqStep (const State& S, int n, bool song, Rnd&& rnd, Fight* F, Hits& hs, const Mod* mod = nullptr, int cur = -1)
+{
+    StepInfo R; R.pi = cur >= 0 ? cur : S.cur; R.abs = n; R.f = fatigue (S, n >> 4); const double sw = n % 2 ? S.swing / 200 : 0;
+    auto drop = [&] (auto&& pred) { hs.erase (std::remove_if (hs.begin(), hs.end(), pred), hs.end()); };
+    if (song && ! S.bars.empty()) { const auto b = S.bars[(size_t) ((n >> 4) % (int) S.bars.size())]; const auto& e = S.song[(size_t) b.first]; R.pi = e.pat; R.abs = b.second * 16 + n % 16; R.bi = b.first; hits (S, R.pi, R.abs, &e, rnd, hs, mod, R.f); }
+    else if (F && S.spar)
+    {
+        const int b = n >> 4, rd = b >> 1; R.abs = rd * 16 + n % 16;
+        if (b & 1)
+        {
+            R.foe = true; hs.clear(); bool solo = false; for (auto& p : S.pads) solo = solo || p.so; Answer a; counter (S, R.pi, rd, S.foe, S.sparSeed + (uint32_t) rd * 101u, a);
+            for (size_t l = 0; l < S.pads.size(); ++l) { const auto& s = a[l][(size_t) (n % 16)]; const auto& p = S.pads[l]; if (s.on && ! p.m && ! (solo && ! p.so) && ! (mod && mod->mute[l] > .5f) && ! (s.c < 1 && rnd() > s.c)) emit (hs, (int) l, s, sw, rnd, R.f, p.type == kick); }
+        }
+        else hits (S, R.pi, R.abs, nullptr, rnd, hs, mod, R.f);
+    }
+    else hits (S, R.pi, R.abs, nullptr, rnd, hs, mod, R.f);
+    if (F)
+    {
+        const int b = n % 16;
+        if (F->want >= 0 && n % 4 == 0) { F->cb = F->want; F->cs = n; R.combo = F->want; F->want = -1; }
+        if (F->cb >= 0)
+        {
+            const int d = n - F->cs; if (F->cb >= (int) S.combos.size() || d >= S.combos[(size_t) F->cb].len || d < 0) F->cb = -1;
+            else { const auto& c = S.combos[(size_t) F->cb]; bool used[maxPads] {}; for (auto& x : c.h) if (const int l = comboPad (S, x.type); l >= 0) used[l] = true; drop ([&] (const Hit& h) { return used[h.l]; });
+                for (auto& x : c.h) if ((int) std::floor (x.o) == d) if (const int l = comboPad (S, x.type); l >= 0) hs.push_back ({ l, x.o - d + sw, x.v, x.p, 0 }); }
+        }
+        if (F->ko && F->ks < 0) F->ks = n;
+        if (F->ks >= 0)
+        {
+            if (F->quiet && b == 0)
+            {
+                F->ks = -1; F->quiet = false; F->k = 0; if (F->ko == 2) F->ko = 0; R.drop = true;
+                if (const int K = findPad (S, { kick }); K >= 0) { drop ([K] (const Hit& h) { return h.l == K; }); hs.push_back ({ K, 0, 1, 0, 0 }); }
+                hs.push_back ({ boom, 0, 1, 0, 0 });
+            }
+            else
+            {
+                F->k = std::min (1.0, (n - F->ks + 1) / 32.0); if (F->ko == 2 && b >= 12) F->quiet = true;
+                if (F->quiet) hs.clear();
+                else { const double k = F->k; const int q = std::min (3, (int) (k * 4)), ev = q == 0 ? 4 : q == 1 ? 2 : 1, m = q == 3 ? 2 : 1, l = findPad (S, { snare, clap, rim, perc }); drop ([&] (const Hit& h) { return h.l == l || (k > .5 && S.pads[(size_t) h.l].type == kick); }); if (l >= 0 && n % ev == 0) for (int j = 0; j < m; ++j) hs.push_back ({ l, (double) j / m, (float) (.35 + .6 * k), (float) (7 * k), 0 }); }
+            }
+        }
+        R.k = F->k; R.quiet = F->quiet;
+    }
+    for (auto& h : hs) h.g = n;
+    return R;
 }
 
 //==============================================================================
@@ -200,7 +309,10 @@ public:
     static int latency() { return look - 1; }
     // Ereignisse für die Oberfläche
     std::function<void (int lane, float vel, int offset)> onHit;                    // hörbarer Sequencer-Schlag
-    std::function<void (int abs, int pat, int block, double pos)> onStep;
+    std::function<void (int abs, int pat, int block, double pos, double k, bool quiet, bool drop)> onStep;
+    std::function<void (int combo, int step)> onCombo;
+    bool perform = true;                    // aus beim Export: kein Sparring, keine Kombos, kein K.O.
+    std::atomic<int> wantCombo { -1 }; std::atomic<bool> koHeld { false };
     double bpmOverride = 0; int patOverride = -1;
     double tempo (const State& S) const { return bpmOverride > 0 ? bpmOverride : S.bpm; }
     int current (const State& S) const { return patOverride >= 0 ? patOverride : S.cur; }
@@ -223,19 +335,21 @@ public:
         for (auto& v : voices) v.live = false;
         for (auto& l : lim) std::fill (std::begin (l), std::end (l), 0.0f);
         std::fill (std::begin (need), std::end (need), 1.0f); std::fill (std::begin (sm), std::end (sm), 1.0f); smSum = look; gHold = 1; cEnv = 0; lw = 0; outG = -1;
-        queue.reserve (512); tmp.reserve (256); pend.reserve (512); queue.clear(); running = false;
+        queue.reserve (512); tmp.reserve (640); pend.reserve (512); queue.clear(); marks.reserve (40); due.reserve (40); koF.reset(); fightOff(); sK = (float) (1 - std::exp (-1 / (.05 * sr))); sG = (float) (1 - std::exp (-1 / (.003 * sr))); running = false;
     }
 
     void trigger (const State& S, const Hit& h, int offset, const Mod& mod)
     {
+        if (h.l == boom) { hitBoom (offset); return; }
         if (! juce::isPositiveAndBelow (h.l, (int) S.pads.size())) return;
         const auto& d = S.pads[(size_t) h.l];
         if (d.type == kick) for (size_t i = 0; i < S.pads.size(); ++i) if (S.pads[i].duck > 0 && (int) i != h.l) { ch[i].duckT = -offset; ch[i].duckLen = 60 / tempo (S) * .7 * sr; }
         if (stem >= 0 && h.l != stem) return;
-        if (! d.a && ! d.b) return;
+        const bool ride = d.path.size() > 1; if (! ride && ! d.a && ! d.b) return;
         Voice* v = &voices[0]; for (auto& x : voices) { if (! x.live) { v = &x; break; } if (x.age < v->age) v = &x; }
         if (d.choke > 0) for (auto& x : voices) if (x.live && x.choke == d.choke && x.chokeAt < 0 && &x != v) x.chokeAt = offset;
         *v = Voice(); v->live = true; v->age = ++age; v->l = h.l; v->choke = d.choke; v->wait = offset; v->s[0] = d.a; v->s[1] = d.b; v->mix = d.mix2;
+        if (ride) { const double q = std::fmod (h.g / 16.0 / d.pb, 1.0), x = (1 - std::abs (2 * q - 1)) * (double) (d.path.size() - 1); const auto i = std::min (d.path.size() - 2, (size_t) x); const double m = x - (double) i; v->s[0] = d.path[i]; v->s[1] = d.path[i + 1]; v->first = (float) std::cos (m * pi / 2); v->mix = (float) std::sin (m * pi / 2); }
         const double q = std::pow (2.0, (d.pitch + h.p + mod.pitch[(size_t) h.l]) / 12) ; v->inc = q * SR / sr;
         double dur = 0; for (int i = 0; i < 2; ++i) if (v->s[i]) { const double n = (double) v->s[i]->d.size(); v->pos[i] = d.start * n * .8; dur = std::max (dur, (n - v->pos[i]) / SR / q); }
         const float a = std::pow (juce::jlimit (0.0f, 1.0f, h.v), 1.6f); v->vel = a; v->at = std::max (.0005, (double) d.att); v->pk = a * (1 + d.punch * 1.6f); v->punch = d.punch > 0;
@@ -244,7 +358,8 @@ public:
     }
     void audition (SP s, float gain) { auto& v = voices[0]; v = Voice(); v.live = true; v.age = ++age; v.l = -1; v.s[0] = std::move (s); v.inc = SR / sr; v.vel = v.pk = gain; v.at = .0005; v.decT = 1e9; v.gl = v.gr = .7071f; }
     void click (bool accent, int offset) { clk = accent ? 1400 : 900; clkT = -offset; }
-    void stopVoices() { queue.clear(); running = false; }
+    void fightOff() { fight = Fight(); koWas = koHeld; kHz = 10; kSend = 0; gate = 1; kT = 0; gT = 1; tire = 0; marks.clear(); }
+    void stopVoices() { fightOff();  queue.clear(); running = false; }
 
     // pos: Position in 16teln am Blockanfang; perSample: 16tel pro Sample
     template <class Rnd> void process (const State& S, const Mod& mod, float* const* main, float* const* const* aux, int n, bool run, bool song, double pos, double perSample, Rnd&& rnd)
@@ -254,15 +369,16 @@ public:
         if (aux) for (int a = 0; a < numAux; ++a) if (aux[a]) for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::clear (aux[a][c], n);
         if (run)
         {
-            if (! running || std::abs (pos - expect) > .02) { queue.clear(); next = (int) std::ceil (pos - 1e-6); lastStep = (int) std::ceil (pos - 1e-6) - 1; }
+            if (! running || std::abs (pos - expect) > .02) { queue.clear(); marks.clear(); fight.ks = -1; fight.cb = -1; next = (int) std::ceil (pos - 1e-6); }
             const double end = pos + n * perSample; expect = end;
             while (next - .5 <= end)
             {
                 if (next >= 0)
                 {
-                    int abs = next, pi = current (S); const Section* sec = nullptr; resolve (S, song, abs, pi, sec);
-                    hits (S, pi, abs, sec, rnd, tmp, &mod);
+                    if (perform) { const bool held = koHeld; if (held && ! koWas) fight.ko = 1; else if (! held && koWas && fight.ko == 1) fight.ko = 2; koWas = held; if (const int w = wantCombo.exchange (-1); w >= 0) fight.want = w; }
+                    const auto info = seqStep (S, next, song, rnd, perform ? &fight : nullptr, tmp, &mod, current (S));
                     for (auto& h : tmp) if (queue.size() < 512) queue.push_back ({ std::max (next + h.o, pos), h });
+                    if (marks.size() < 32) marks.push_back ({ std::max ((double) next, pos), info });
                 }
                 ++next;
             }
@@ -272,9 +388,17 @@ public:
                 else ++i;
             }
             std::sort (pend.begin(), pend.end(), [] (auto& a, auto& b) { return a.first < b.first; });
-            while (lastStep + 1 < end) { ++lastStep; if (onStep && lastStep >= 0) { int abs = lastStep, pi = current (S); const Section* sec = nullptr; const int bi = resolve (S, song, abs, pi, sec); onStep (abs, pi, bi, lastStep); } }
+            for (size_t i = 0; i < marks.size();)
+            {
+                if (marks[i].at >= end) { ++i; continue; } const auto m = marks[i]; marks.erase (marks.begin() + (long) i); if (due.size() < 32) due.push_back ({ juce::jlimit (0, n - 1, (int) ((m.at - pos) / perSample)), m.r });
+                if (onStep) onStep (m.r.foe ? -1 : m.r.abs, m.r.pi, m.r.bi, std::ceil (m.at - 1e-6), m.r.k, m.r.quiet, m.r.drop); if (m.r.combo >= 0 && onCombo) onCombo (m.r.combo, (int) std::ceil (m.at - 1e-6));
+            }
         }
-        else if (running) queue.clear();
+        else
+        {
+            if (running) { queue.clear(); fightOff(); }
+            if (perform) idle (S, n, perSample);
+        }
         running = run;
         size_t pi = 0;
         for (int o = 0; o < n; o += chunk)
@@ -284,23 +408,31 @@ public:
             pads (S, mod, aux, o, m);
         }
         pend.clear();
+        for (int i = 0; i < n; ++i) for (int c = 0; c < 2; ++c) rin.addSample (c, i, sum.getSample (c, i) * kSendAt (i, c));
         effects (S, n);
         if (aux) for (int a = 0; a < numAux; ++a) if (aux[a]) for (int i = 0; i < n; ++i) { const int k = (adw + i) % (look - 1); for (int c = 0; c < 2; ++c) std::swap (adl[a][c][k], aux[a][c][i]); }
         adw = (adw + n) % (look - 1);
-        if (stem >= 0) { for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::copy (main[c], sum.getReadPointer (c), n); return; }
+        if (stem >= 0) { due.clear(); for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::copy (main[c], sum.getReadPointer (c), n); return; }
         master (S, mod, main, n);
         if (clk > 0) for (int i = 0; i < n; ++i) { if (clkT >= 0) { const float x = (float) (.3 * std::sin (2 * pi_ * clk * clkT / sr) * std::exp (-clkT / sr / .012)); main[0][i] += x; main[1][i] += x; } if (++clkT > sr * .08) { clk = 0; break; } }
     }
     void addPending (int offset, Hit h) { if (pend.size() < 256) pend.push_back ({ offset, h }); }
 
 private:
-    static constexpr double pi_ = pi;
-    int resolve (const State& S, bool song, int& abs, int& pat, const Section*& sec) const
+    // ohne laufenden Beat: Kombos sofort in eigenem Takt, K.O. trifft beim Loslassen
+    void idle (const State& S, int n, double per)
     {
-        if (! song || S.bars.empty()) return -1;
-        const int bar = (abs / 16) % (int) S.bars.size(); const auto b = S.bars[(size_t) bar]; sec = &S.song[(size_t) b.first]; pat = sec->pat; abs = b.second * 16 + abs % 16; return b.first;
+        const bool held = koHeld; if (! held && koWas) pend.push_back ({ 0, { boom, 0, 1, 0, 0 } }); koWas = held;
+        if (const int w = wantCombo.exchange (-1); juce::isPositiveAndBelow (w, (int) S.combos.size())) { idleCombo = w; idlePos = 0; }
+        if (idleCombo < 0) return; if (idleCombo >= (int) S.combos.size()) { idleCombo = -1; return; } const auto& c = S.combos[(size_t) idleCombo]; const double end = idlePos + n * per;
+        for (auto& x : c.h) if (x.o >= idlePos && x.o < end) if (const int l = comboPad (S, x.type); l >= 0) { const int off = juce::jlimit (0, n - 1, (int) ((x.o - idlePos) / per)); if (pend.size() < 500) pend.push_back ({ off, { l, 0, x.v, x.p, 0 } }); if (onHit) onHit (l, x.v, off); }
+        std::sort (pend.begin(), pend.end(), [] (auto& a, auto& b) { return a.first < b.first; }); idlePos = end; if (idlePos >= c.len) idleCombo = -1;
     }
-    struct Voice { bool live = false, punch = false; uint64_t age = 0; int l = 0, choke = 0, wait = 0, chokeAt = -1; SP s[2]; double pos[2] {}, inc = 1, t = 0, at = 0, decT = 1e9, decC = 1; float mix = 1, vel = 1, pk = 1, gl = 1, gr = 1; double env = 0, rel = 1; };
+    void hitBoom (int offset) { Voice* v = &voices[1]; for (auto& x : voices) if (! x.live) { v = &x; break; } *v = Voice(); v->live = true; v->age = ++age; v->l = -1; v->wait = offset; v->s[0] = boomS; v->inc = SR / sr; v->vel = v->pk = .9f; v->at = .0005; v->gl = v->gr = .7071f; }
+    // Hall-Anteil des K.O.-Aufbaus, je Kanal gleich geglättet
+    float kSendAt (int, int c) { if (c == 0) kSend += (kT * .4f - kSend) * sK; return kSend; }
+    static constexpr double pi_ = pi;
+    struct Voice { bool live = false, punch = false; uint64_t age = 0; int l = 0, choke = 0, wait = 0, chokeAt = -1; SP s[2]; double pos[2] {}, inc = 1, t = 0, at = 0, decT = 1e9, decC = 1; float mix = 1, first = 1, vel = 1, pk = 1, gl = 1, gr = 1; double env = 0, rel = 1; };
     struct Chan { std::unique_ptr<juce::dsp::Oversampling<float>> os; Biquad hpf, lpf; Shaper sh; float hpF = 20, lpF = 20000, gL = 0, gR = 0, rv = 0, dl = 0; double duckT = 1e9, duckLen = 1; bool first = true; };
     static float interp (const Buf& d, double p) { const auto i = (int64_t) p; const float f = (float) (p - (double) i); const auto n = (int64_t) d.size(); auto g = [&] (int64_t k) { return k >= 0 && k < n ? d[(size_t) k] : 0.0f; }; const float y0 = g (i - 1), y1 = g (i), y2 = g (i + 1), y3 = g (i + 2), c1 = .5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2 * y2 - .5f * y3, c3 = .5f * (y3 - y0) + 1.5f * (y1 - y2); return ((c3 * f + c2) * f + c1) * f + y1; }
 
@@ -315,7 +447,7 @@ private:
             else v.env *= v.decC;
             if (v.chokeAt >= 0 && i >= v.chokeAt) v.rel *= k6;
             float x = 0; bool any = false;
-            for (int j = 0; j < 2; ++j) if (v.s[j] && v.pos[j] < (double) v.s[j]->d.size()) { x += interp (v.s[j]->d, v.pos[j]) * (j ? v.mix : 1.0f); v.pos[j] += v.inc; any = true; }
+            for (int j = 0; j < 2; ++j) if (v.s[j] && v.pos[j] < (double) v.s[j]->d.size()) { x += interp (v.s[j]->d, v.pos[j]) * (j ? v.mix : v.first); v.pos[j] += v.inc; any = true; }
             x *= (float) (v.env * v.rel); L[i] += x * v.gl; R[i] += x * v.gr; v.t += 1 / sr;
             if (! any || (v.t > v.at && v.env * v.rel < 1e-5)) { v.live = false; break; }
         }
@@ -367,14 +499,17 @@ private:
 
     void master (const State& S, const Mod& mod, float* const* out, int n)
     {
-        lo.shelf (false, 160, -S.mTone * 7, sr); hi.shelf (true, 4500, S.mTone * 7, sr); ms.set (S.mDrive * .6f, 0);
+        lo.shelf (false, 160, -S.mTone * 7, sr); hi.shelf (true, 4500, S.mTone * 7, sr); ms.set (S.mDrive * .6f + .3f * (float) tire, 0); size_t di = 0;
         const float f = mod.mFilt; const bool L = f < -.01f, H = f > .01f; if (L) mlp.lp (20000 * std::pow (.004f, -f), 1.1, sr); if (H) mhp.hp (20 * std::pow (300.0f, f), 1.1, sr);
         const float thr = -28 * S.mComp, mk = juce::Decibels::decibelsToGain (-thr * .4f), aC = (float) std::exp (-1 / (.012 * sr)), rC = (float) std::exp (-1 / (.16 * sr)), rel = (float) (1 - std::exp (-1 / (.07 * sr))), ceil = juce::Decibels::decibelsToGain (-1.0f);
         const float tg = juce::Decibels::decibelsToGain (S.mVol + mod.mVol, -60.0f); if (outG < 0) outG = tg;
         const auto *a = sum.getReadPointer (0), *b = sum.getReadPointer (1);
         for (int i = 0; i < n; ++i)
         {
-            float x[2] = { a[i], b[i] }; for (int c = 0; c < 2; ++c) { x[c] = hi.run (c, lo.run (c, x[c])); if (L) x[c] = mlp.run (c, x[c]); if (H) x[c] = mhp.run (c, x[c]); if (ms.active()) x[c] = ms (x[c]); }
+            for (; di < due.size() && due[di].first <= i; ++di) { const auto& r = due[di].second; kT = (float) r.k; gT = r.quiet ? 0.0f : 1.0f; tire = r.f; if (r.drop) { kHz = 10; kSend = 0; gate = 1; koF.reset(); } }
+            const bool kOn = kT > 0 || kHz > 11; if (kOn) { kHz += ((kT > 0 ? 20 * std::pow (45.0, (double) kT) : 10.0) - kHz) * sK; if (i % 16 == 0) koF.hp (kHz, .75, sr); } gate += (gT - gate) * sG;
+            float x[2] = { a[i] * gate, b[i] * gate }; if (kOn) for (int c = 0; c < 2; ++c) x[c] = koF.run (c, x[c]);
+            for (int c = 0; c < 2; ++c) { x[c] = hi.run (c, lo.run (c, x[c])); if (L) x[c] = mlp.run (c, x[c]); if (H) x[c] = mhp.run (c, x[c]); if (ms.active()) x[c] = ms (x[c]); }
             const float lv = juce::Decibels::gainToDecibels (std::max (std::abs (x[0]), std::abs (x[1])), -90.0f), ov = lv - thr, gr = thr > -.1f ? 0 : ov <= -4 ? 0 : ov >= 4 ? ov * .6667f : .6667f * (ov + 4) * (ov + 4) / 16;
             cEnv = gr + (cEnv - gr) * (gr > cEnv ? aC : rC); outG += (tg - outG) * .002f;
             const float g = (cEnv > .001f ? juce::Decibels::decibelsToGain (-cEnv) : 1.0f) * mk * outG; x[0] *= g; x[1] *= g;
@@ -383,10 +518,13 @@ private:
             gHold = std::min (mn, gHold + (1 - gHold) * rel); smSum += gHold - sm[lw]; sm[lw] = gHold; lim[0][lw] = x[0]; lim[1][lw] = x[1];
             lw = (lw + 1) % look; const float q = std::min (1.0f, (float) (smSum / look)); out[0][i] = juce::jlimit (-ceil, ceil, lim[0][lw] * q); out[1][i] = juce::jlimit (-ceil, ceil, lim[1][lw] * q);
         }
+        due.clear();
     }
 
     double sr = SR; int block = 0; std::array<Voice, 48> voices; std::array<Chan, maxPads> ch; juce::AudioBuffer<float> sum, rin, din; std::unique_ptr<juce::dsp::Convolution> conv;
     std::vector<std::vector<float>> dl; size_t dw = 0; Biquad rhp, dbp, lo, hi, mlp, mhp; Shaper ms; float cEnv = 0, gHold = 1, outG = -1, need[look], sm[look], lim[2][look]; double smSum = look; int lw = 0;
-    float adl[numAux][2][look] {}; int adw = 0; struct Q { double at; Hit h; }; std::vector<Q> queue; Hits tmp; std::vector<std::pair<int, Hit>> pend; bool running = false; double expect = 0; int next = 0, lastStep = -1; uint64_t age = 0; double clk = 0; int clkT = 0;
+    float adl[numAux][2][look] {}; int adw = 0; struct Q { double at; Hit h; }; std::vector<Q> queue; Hits tmp; std::vector<std::pair<int, Hit>> pend; bool running = false; double expect = 0; int next = 0; uint64_t age = 0;
+    Fight fight; bool koWas = false; struct Mark { double at; StepInfo r; }; std::vector<Mark> marks; std::vector<std::pair<int, StepInfo>> due; Biquad koF; double kHz = 10, tire = 0; float kSend = 0, gate = 1, kT = 0, gT = 1, sK = .001f, sG = .01f; int idleCombo = -1; double idlePos = 0;
+    const SP boomS = std::make_shared<Smp> (Smp { synth::kickSynth ({ 260, 36, .045, .75, 1, 3.5 }) }); double clk = 0; int clkT = 0;
 };
 } // namespace ko
